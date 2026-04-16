@@ -46,14 +46,15 @@ final class MenuBuilder {
 
         menu.addItem(.separator())
 
-        // Card 3: Tabbed Breakdown (Models + Projects)
-        let tabbedCard = TabbedBreakdownView(
-            modelRows: store.modelBreakdown,
-            projectRows: store.projectBreakdown,
-            selectedTab: store.selectedTab,
-            onTabChange: { store.selectedTab = $0 }
-        )
-        menu.addItem(makeMenuHostingItem(content: tabbedCard))
+        // Card 3: Model Breakdown
+        let modelCard = ModelBreakdownView(rows: store.modelBreakdown)
+        menu.addItem(makeMenuHostingItem(content: modelCard))
+
+        menu.addItem(.separator())
+
+        // Card 4: Project Breakdown
+        let projectCard = ProjectBreakdownView(rows: store.projectBreakdown)
+        menu.addItem(makeMenuHostingItem(content: projectCard))
 
         menu.addItem(.separator())
 

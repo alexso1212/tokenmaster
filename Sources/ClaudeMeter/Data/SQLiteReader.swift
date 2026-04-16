@@ -165,6 +165,20 @@ actor SQLiteReader {
         }
     }
 
+    func querySessionCosts(days: Int = 30) throws -> [(String, Double)] {
+        let sql = """
+            SELECT session_id, SUM(cost_usd) as cost FROM token_usage \
+            WHERE timestamp >= cast(strftime('%s', 'now', '-\(days) days') as integer) \
+            GROUP BY session_id HAVING cost > 0
+            """
+        let rows = try executeQuery(sql)
+        return rows.compactMap { row -> (String, Double)? in
+            guard let sid = row["session_id"] as? String,
+                  let cost = row["cost"] as? Double else { return nil }
+            return (sid, cost)
+        }
+    }
+
     func queryModelBreakdown(days: Int = 30) throws -> [ModelRowRaw] {
         let sql = """
             SELECT channel, SUM(cost_usd) as total FROM token_usage \

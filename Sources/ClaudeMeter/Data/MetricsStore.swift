@@ -104,11 +104,13 @@ final class MetricsStore {
                 )
             }
 
-            // Compute project breakdown by aggregating session costs
+            // Project breakdown: 30-day full query, not limited to session list
+            let allSessionCosts = try await reader.querySessionCosts(days: 30)
             var projectCosts: [String: Double] = [:]
-            for session in sessions {
-                let key = session.project.isEmpty ? "(unknown)" : session.project
-                projectCosts[key, default: 0] += session.cost
+            for (sid, cost) in allSessionCosts {
+                let meta = sessionMapper.meta(for: sid)
+                let key = (meta?.project ?? "").isEmpty ? "(unknown)" : meta!.project
+                projectCosts[key, default: 0] += cost
             }
             let totalProjectCost = projectCosts.values.reduce(0, +)
             projectBreakdown = projectCosts
