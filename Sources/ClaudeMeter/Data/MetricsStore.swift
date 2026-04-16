@@ -1,0 +1,114 @@
+import Foundation
+import Observation
+
+struct CostSummary: Sendable {
+    var claude: Double
+    var codex: Double
+    var total: Double { claude + codex }
+
+    static let zero = CostSummary(claude: 0, codex: 0)
+}
+
+struct ModelRow: Sendable, Identifiable {
+    var id: String { channel }
+    var channel: String
+    var costUsd: Double
+    var fraction: Double
+}
+
+struct SessionInfo: Sendable, Identifiable {
+    var id: String { sessionId }
+    var sessionId: String
+    var cost: Double
+    var turns: Int
+    var lastTimestamp: Int64
+    var channel: String
+    var isActive: Bool
+    var project: String
+    var summary: String
+    var hook: String
+}
+
+struct ProjectRow: Sendable, Identifiable {
+    var id: String { project }
+    var project: String
+    var costUsd: Double
+    var fraction: Double
+}
+
+@Observable
+@MainActor
+final class MetricsStore {
+    var todayCost: CostSummary = .zero
+    var weekCost: CostSummary = .zero
+    var monthCost: CostSummary = .zero
+    var modelBreakdown: [ModelRow] = []
+    var sessions: [SessionInfo] = []
+    var projectBreakdown: [ProjectRow] = []
+    var lastRefreshed: Date? = nil
+    var dbError: String? = nil
+
+    var totalTodayCost: Double { todayCost.total }
+
+    func refresh(reader: SQLiteReader, sessionMapper: SessionMapper) async {
+        do {
+            let raw = try await reader.queryCostSummary()
+            todayCost = CostSummary(claude: raw.claudeToday, codex: raw.codexToday)
+            weekCost = CostSummary(claude: raw.claudeWeek, codex: raw.codexWeek)
+            monthCost = CostSummary(claude: raw.claudeMonth, codex: raw.codexMonth)
+
+            let rawModels = try await reader.queryModelBreakdown()
+            let totalCost = rawModels.reduce(0.0) { $0 + $1.costUsd }
+            modelBreakdown = rawModels.map { row in
+                ModelRow(
+                    channel: row.channel,
+                    costUsd: row.costUsd,
+                    fraction: totalCost > 0 ? row.costUsd / totalCost : 0
+                )
+            }
+
+            // Reload session metadata from disk
+            sessionMapper.reload()
+
+            let rawSessions = try await reader.querySessions()
+            let activeSessions = ActiveSessionDetector.detectActiveSessions()
+
+            sessions = rawSessions.map { raw in
+                let meta = sessionMapper.meta(for: raw.sessionId)
+                return SessionInfo(
+                    sessionId: raw.sessionId,
+                    cost: raw.cost,
+                    turns: raw.turns,
+                    lastTimestamp: raw.lastTimestamp,
+                    channel: raw.channel,
+                    isActive: activeSessions.contains(raw.sessionId),
+                    project: meta?.project ?? "",
+                    summary: meta?.summary ?? "",
+                    hook: meta?.hook ?? ""
+                )
+            }
+
+            // Compute project breakdown by aggregating session costs
+            var projectCosts: [String: Double] = [:]
+            for session in sessions {
+                let key = session.project.isEmpty ? "(unknown)" : session.project
+                projectCosts[key, default: 0] += session.cost
+            }
+            let totalProjectCost = projectCosts.values.reduce(0, +)
+            projectBreakdown = projectCosts
+                .map { project, cost in
+                    ProjectRow(
+                        project: project,
+                        costUsd: cost,
+                        fraction: totalProjectCost > 0 ? cost / totalProjectCost : 0
+                    )
+                }
+                .sorted { $0.costUsd > $1.costUsd }
+
+            dbError = nil
+            lastRefreshed = Date()
+        } catch {
+            dbError = error.localizedDescription
+        }
+    }
+}
