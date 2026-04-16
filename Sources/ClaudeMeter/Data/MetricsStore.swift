@@ -36,6 +36,19 @@ struct ProjectRow: Sendable, Identifiable {
     var fraction: Double
 }
 
+struct DailyCost: Sendable, Identifiable {
+    var id: String { dateString }
+    var dateString: String
+    var date: Date
+    var costUsd: Double
+    var cumulativeCost: Double
+}
+
+enum BreakdownTab: Int, Sendable, CaseIterable {
+    case models = 0
+    case projects = 1
+}
+
 @Observable
 @MainActor
 final class MetricsStore {
@@ -45,6 +58,9 @@ final class MetricsStore {
     var modelBreakdown: [ModelRow] = []
     var sessions: [SessionInfo] = []
     var projectBreakdown: [ProjectRow] = []
+    var dailyCosts: [DailyCost] = []
+    var selectedTab: BreakdownTab = .models
+    var chartDays: Int = 7
     var lastRefreshed: Date? = nil
     var dbError: String? = nil
 
@@ -104,6 +120,23 @@ final class MetricsStore {
                     )
                 }
                 .sorted { $0.costUsd > $1.costUsd }
+
+            // Daily cost history
+            let chartDaysValue = chartDays
+            let rawDaily = try await reader.queryDailyCosts(days: chartDaysValue)
+            let dateFormatter = DateFormatter()
+            dateFormatter.dateFormat = "yyyy-MM-dd"
+
+            var cumulative = 0.0
+            dailyCosts = rawDaily.map { raw in
+                cumulative += raw.costUsd
+                return DailyCost(
+                    dateString: raw.dateString,
+                    date: dateFormatter.date(from: raw.dateString) ?? Date(),
+                    costUsd: raw.costUsd,
+                    cumulativeCost: cumulative
+                )
+            }
 
             dbError = nil
             lastRefreshed = Date()

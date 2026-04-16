@@ -39,6 +39,11 @@ struct SessionRowRaw: Sendable {
     var channel: String
 }
 
+struct DailyCostRaw: Sendable {
+    var dateString: String  // "2026-04-17" format
+    var costUsd: Double
+}
+
 // MARK: - Actor
 
 actor SQLiteReader {
@@ -172,6 +177,23 @@ actor SQLiteReader {
             guard let channel = row["channel"] as? String,
                   let cost = row["total"] as? Double else { return nil }
             return ModelRowRaw(channel: channel, costUsd: cost)
+        }
+    }
+
+    func queryDailyCosts(days: Int = 30) throws -> [DailyCostRaw] {
+        let sql = """
+            SELECT date(timestamp, 'unixepoch', 'localtime') as day,
+                   SUM(cost_usd) as total
+            FROM token_usage
+            WHERE timestamp >= cast(strftime('%s', 'now', '-\(days) days', 'start of day') as integer)
+            GROUP BY day
+            ORDER BY day ASC
+            """
+        let rows = try executeQuery(sql)
+        return rows.compactMap { row -> DailyCostRaw? in
+            guard let day = row["day"] as? String,
+                  let cost = row["total"] as? Double else { return nil }
+            return DailyCostRaw(dateString: day, costUsd: cost)
         }
     }
 

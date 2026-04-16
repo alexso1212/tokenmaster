@@ -67,6 +67,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     await self.refreshTimer.refreshNow()
                 }
             },
+            onToggleDays: { [weak self] in
+                guard let self else { return }
+                store.chartDays = store.chartDays == 7 ? 30 : 7
+                Task {
+                    await self.refreshTimer.refreshNow()
+                }
+            },
             onQuit: {
                 NSApp.terminate(nil)
             }

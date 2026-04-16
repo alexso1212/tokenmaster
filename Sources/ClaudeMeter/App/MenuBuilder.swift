@@ -19,6 +19,7 @@ final class MenuBuilder {
     func buildMenu(
         store: MetricsStore,
         onRefresh: @escaping () -> Void,
+        onToggleDays: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) -> NSMenu {
         let menu = NSMenu()
@@ -35,15 +36,24 @@ final class MenuBuilder {
 
         menu.addItem(.separator())
 
-        // Card 2: Model Breakdown
-        let modelCard = ModelBreakdownView(rows: store.modelBreakdown)
-        menu.addItem(makeMenuHostingItem(content: modelCard))
+        // Card 2: Daily Cost Chart
+        let chartCard = CostChartView(
+            dailyCosts: store.dailyCosts,
+            selectedDays: store.chartDays,
+            onToggleDays: onToggleDays
+        )
+        menu.addItem(makeMenuHostingItem(content: chartCard))
 
         menu.addItem(.separator())
 
-        // Card 3: Project Breakdown
-        let projectCard = ProjectBreakdownView(rows: store.projectBreakdown)
-        menu.addItem(makeMenuHostingItem(content: projectCard))
+        // Card 3: Tabbed Breakdown (Models + Projects)
+        let tabbedCard = TabbedBreakdownView(
+            modelRows: store.modelBreakdown,
+            projectRows: store.projectBreakdown,
+            selectedTab: store.selectedTab,
+            onTabChange: { store.selectedTab = $0 }
+        )
+        menu.addItem(makeMenuHostingItem(content: tabbedCard))
 
         menu.addItem(.separator())
 
