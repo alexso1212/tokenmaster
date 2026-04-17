@@ -7,12 +7,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: MetricsStore!
     private var reader: SQLiteReader!
     private var refreshTimer: RefreshTimer!
-    private var menuBuilder: MenuBuilder!
     private var statusController: StatusItemController!
+    private var popover: NSPopover!
 
     private var dbPath: String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return "\(home)/.claude/monitor/unified.db"
+    }
+
+    private var jumpScript: String {
+        FileManager.default.homeDirectoryForCurrentUser.path + "/.claude/hooks/xs-session-jump.sh"
+    }
+
+    private var editScript: String {
+        FileManager.default.homeDirectoryForCurrentUser.path + "/.claude/hooks/xs-session-edit-title.sh"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -42,46 +50,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusController = StatusItemController(statusItem: statusItem, store: store)
         statusController.startObserving()
 
-        // Menu builder
-        menuBuilder = MenuBuilder()
+        // Popover
+        popover = NSPopover()
+        popover.contentSize = NSSize(width: 340, height: 420)
+        popover.behavior = .transient
+        popover.animates = true
+
+        let dashboardView = DashboardView(
+            store: store,
+            onRefresh: { [weak self] in
+                guard let self else { return }
+                Task { await self.refreshTimer.refreshNow() }
+            },
+            onQuit: { NSApp.terminate(nil) },
+            jumpScript: jumpScript,
+            editScript: editScript
+        )
+        popover.contentViewController = NSHostingController(rootView: dashboardView)
 
         // Click handler
         if let button = statusItem.button {
             button.target = self
-            button.action = #selector(toggleMenu)
+            button.action = #selector(togglePopover)
         }
     }
 
-    @objc private func toggleMenu() {
-        // Refresh immediately on menu open
-        Task {
-            await refreshTimer.refreshNow()
+    @objc private func togglePopover() {
+        guard let button = statusItem.button else { return }
+
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            // Refresh on open
+            Task { await refreshTimer.refreshNow() }
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
         }
-
-        // Build fresh menu with latest state
-        let menu = menuBuilder.buildMenu(
-            store: store,
-            onRefresh: { [weak self] in
-                guard let self else { return }
-                Task {
-                    await self.refreshTimer.refreshNow()
-                }
-            },
-            onToggleDays: { [weak self] in
-                guard let self else { return }
-                store.chartDays = store.chartDays == 7 ? 30 : 7
-                Task {
-                    await self.refreshTimer.refreshNow()
-                }
-            },
-            onQuit: {
-                NSApp.terminate(nil)
-            }
-        )
-
-        // Show menu via temporary assignment
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
     }
 }
