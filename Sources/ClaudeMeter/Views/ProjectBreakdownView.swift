@@ -3,8 +3,6 @@ import SwiftUI
 struct ProjectBreakdownView: View {
     let rows: [ProjectRow]
 
-    private let barColors: [Color] = [.blue, .orange, .green, .purple, .pink, .cyan]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("PROJECT BREAKDOWN (30 DAYS)")
@@ -26,16 +24,23 @@ struct ProjectBreakdownView: View {
 
                         GeometryReader { geometry in
                             ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 3)
+                                RoundedRectangle(cornerRadius: 4)
                                     .fill(.quaternary.opacity(1))
-                                    .frame(height: 6)
+                                    .frame(height: 8)
 
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(barColors[index % barColors.count])
-                                    .frame(width: geometry.size.width * row.fraction, height: 6)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: gradientForIndex(index),
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: max(0, geometry.size.width * row.fraction), height: 8)
+                                    .animation(.easeOut(duration: 0.5), value: row.fraction)
                             }
                         }
-                        .frame(height: 6)
+                        .frame(height: 8)
 
                         Text(formatCost(row.costUsd))
                             .font(.system(.caption, design: .monospaced))
@@ -57,6 +62,18 @@ struct ProjectBreakdownView: View {
         }
         .padding(16)
         .frame(maxWidth: 320)
+    }
+
+    private func gradientForIndex(_ index: Int) -> [Color] {
+        let palettes: [[Color]] = [
+            [.blue.opacity(0.7), .blue],
+            [.orange.opacity(0.7), .orange],
+            [.green.opacity(0.7), .green],
+            [.purple.opacity(0.7), .purple],
+            [.pink.opacity(0.7), .pink],
+            [.cyan.opacity(0.7), .cyan],
+        ]
+        return palettes[index % palettes.count]
     }
 
     private func truncatedProjectName(_ name: String) -> String {

@@ -7,6 +7,27 @@ enum DashboardTab: String, CaseIterable, Hashable {
     case sessions = "Sessions"
 }
 
+// MARK: - Card style
+
+struct CardStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(.ultraThinMaterial)
+                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+            )
+    }
+}
+
+extension View {
+    func cardStyle() -> some View {
+        modifier(CardStyle())
+    }
+}
+
+// MARK: - DashboardView
+
 struct DashboardView: View {
     @Bindable var store: MetricsStore
     let onRefresh: () -> Void
@@ -31,22 +52,25 @@ struct DashboardView: View {
 
             Divider()
 
-            // Tab content
+            // Tab content with animation
             ScrollView {
-                switch selectedTab {
-                case .overview:
-                    overviewContent
-                case .breakdown:
-                    breakdownContent
-                case .sessions:
-                    sessionsContent
+                Group {
+                    switch selectedTab {
+                    case .overview:
+                        overviewContent
+                    case .breakdown:
+                        breakdownContent
+                    case .sessions:
+                        sessionsContent
+                    }
                 }
+                .animation(.easeInOut(duration: 0.2), value: selectedTab)
             }
 
             Divider()
 
             // Bottom bar
-            HStack {
+            HStack(spacing: 16) {
                 if let last = store.lastRefreshed {
                     let ago = Int(Date().timeIntervalSince(last))
                     Text(ago < 60 ? "\(ago)s ago" : "\(ago / 60)m ago")
@@ -54,13 +78,21 @@ struct DashboardView: View {
                         .foregroundStyle(.tertiary)
                 }
                 Spacer()
-                Button("Refresh") { onRefresh() }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                Button("Quit") { onQuit() }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Button(action: onRefresh) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Refresh data")
+
+                Button(action: onQuit) {
+                    Image(systemName: "xmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Quit Claude Meter")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -70,32 +102,40 @@ struct DashboardView: View {
 
     @ViewBuilder
     private var overviewContent: some View {
-        CostOverviewCard(
-            today: store.todayCost,
-            week: store.weekCost,
-            month: store.monthCost,
-            dbError: store.dbError
-        )
+        VStack(spacing: 12) {
+            CostOverviewCard(
+                today: store.todayCost,
+                week: store.weekCost,
+                month: store.monthCost,
+                dbError: store.dbError
+            )
+            .cardStyle()
 
-        Divider().padding(.horizontal, 16)
-
-        CostChartView(
-            dailyCosts: store.dailyCosts,
-            selectedDays: store.chartDays,
-            onToggleDays: {
-                store.chartDays = store.chartDays == 7 ? 30 : 7
-                onRefresh()
-            }
-        )
+            CostChartView(
+                dailyCosts: store.dailyCosts,
+                selectedDays: store.chartDays,
+                onToggleDays: {
+                    store.chartDays = store.chartDays == 7 ? 30 : 7
+                    onRefresh()
+                }
+            )
+            .cardStyle()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder
     private var breakdownContent: some View {
-        ModelBreakdownView(rows: store.modelBreakdown)
+        VStack(spacing: 12) {
+            ModelBreakdownView(rows: store.modelBreakdown)
+                .cardStyle()
 
-        Divider().padding(.horizontal, 16)
-
-        ProjectBreakdownView(rows: store.projectBreakdown)
+            ProjectBreakdownView(rows: store.projectBreakdown)
+                .cardStyle()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -135,17 +175,20 @@ struct DashboardView: View {
     }
 }
 
+// MARK: - SessionRowPopover
+
 struct SessionRowPopover: View {
     let session: SessionInfo
     let jumpScript: String
     let editScript: String
     @State private var isExpanded = false
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Main row — clickable to expand
             Button(action: {
-                withAnimation(.easeInOut(duration: 0.15)) {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                     isExpanded.toggle()
                 }
             }) {
@@ -173,10 +216,21 @@ struct SessionRowPopover: View {
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .frame(width: 45, alignment: .trailing)
+
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(.quaternary)
+                        .frame(width: 12)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 4)
                 .contentShape(Rectangle())
+                .background(
+                    session.isActive
+                        ? Color.green.opacity(0.06)
+                        : Color.clear
+                )
+                .cornerRadius(6)
             }
             .buttonStyle(.plain)
 
@@ -200,29 +254,40 @@ struct SessionRowPopover: View {
                     // Action buttons
                     HStack(spacing: 12) {
                         if FileManager.default.isExecutableFile(atPath: jumpScript) {
-                            Button("Jump") {
+                            Button(action: {
                                 let task = Process()
                                 task.executableURL = URL(fileURLWithPath: "/bin/bash")
                                 task.arguments = [jumpScript, session.sessionId]
                                 try? task.run()
+                            }) {
+                                Label("Jump", systemImage: "arrow.right.circle")
+                                    .font(.caption2)
                             }
-                            .font(.caption2)
                         }
 
-                        Button("Copy ID") {
+                        Button(action: {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(session.sessionId, forType: .string)
+                            copied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                copied = false
+                            }
+                        }) {
+                            Label(copied ? "Copied!" : "Copy ID", systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                                .font(.caption2)
                         }
-                        .font(.caption2)
+                        .foregroundStyle(copied ? .green : .blue)
 
                         if FileManager.default.isExecutableFile(atPath: editScript) {
-                            Button("Edit") {
+                            Button(action: {
                                 let task = Process()
                                 task.executableURL = URL(fileURLWithPath: "/bin/bash")
                                 task.arguments = [editScript, session.sessionId]
                                 try? task.run()
+                            }) {
+                                Label("Edit", systemImage: "pencil.circle")
+                                    .font(.caption2)
                             }
-                            .font(.caption2)
                         }
                     }
                     .buttonStyle(.plain)

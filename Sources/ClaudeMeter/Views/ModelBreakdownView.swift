@@ -23,16 +23,23 @@ struct ModelBreakdownView: View {
 
                         GeometryReader { geometry in
                             ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 3)
+                                RoundedRectangle(cornerRadius: 4)
                                     .fill(.quaternary.opacity(1))
-                                    .frame(height: 6)
+                                    .frame(height: 8)
 
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(barColor(for: row.channel))
-                                    .frame(width: geometry.size.width * row.fraction, height: 6)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: gradientForChannel(row.channel),
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: max(0, geometry.size.width * row.fraction), height: 8)
+                                    .animation(.easeOut(duration: 0.5), value: row.fraction)
                             }
                         }
-                        .frame(height: 6)
+                        .frame(height: 8)
 
                         Text(formatCost(row.costUsd))
                             .font(.system(.caption, design: .monospaced))
@@ -50,11 +57,11 @@ struct ModelBreakdownView: View {
         .frame(maxWidth: 320)
     }
 
-    private func barColor(for channel: String) -> Color {
-        if channel.contains("opus") { return .red }
-        if channel.contains("sonnet") { return .blue }
-        if channel.contains("haiku") { return .green }
-        if channel.contains("codex") { return .purple }
-        return .gray
+    private func gradientForChannel(_ channel: String) -> [Color] {
+        if channel.contains("opus") { return [Color.red.opacity(0.7), Color.red] }
+        if channel.contains("sonnet") { return [Color.blue.opacity(0.7), Color.blue] }
+        if channel.contains("haiku") { return [Color.green.opacity(0.7), Color.green] }
+        if channel.contains("codex") { return [Color.purple.opacity(0.7), Color.purple] }
+        return [Color.gray.opacity(0.7), Color.gray]
     }
 }
