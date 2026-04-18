@@ -68,7 +68,9 @@ final class MetricsStore {
 
     func refresh(reader: SQLiteReader, sessionMapper: SessionMapper) async {
         do {
+            fputs("[CM] refresh start\n", stderr)
             let raw = try await reader.queryCostSummary()
+            fputs("[CM] got cost summary: today=\(raw.claudeToday)\n", stderr)
             todayCost = CostSummary(claude: raw.claudeToday, codex: raw.codexToday)
             weekCost = CostSummary(claude: raw.claudeWeek, codex: raw.codexWeek)
             monthCost = CostSummary(claude: raw.claudeMonth, codex: raw.codexMonth)
@@ -87,7 +89,11 @@ final class MetricsStore {
             sessionMapper.reload()
 
             let rawSessions = try await reader.querySessions()
-            let activeSessions = ActiveSessionDetector.detectActiveSessions()
+            fputs("[CM] got \(rawSessions.count) sessions\n", stderr)
+            let activeSessions = await Task.detached {
+                ActiveSessionDetector.detectActiveSessions()
+            }.value
+            fputs("[CM] active sessions: \(activeSessions.count)\n", stderr)
 
             sessions = rawSessions.map { raw in
                 let meta = sessionMapper.meta(for: raw.sessionId)
@@ -144,6 +150,7 @@ final class MetricsStore {
             lastRefreshed = Date()
         } catch {
             dbError = error.localizedDescription
+            NSLog("[ClaudeMeter] refresh error: %@", error.localizedDescription)
         }
     }
 }

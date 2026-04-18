@@ -36,6 +36,9 @@ struct DashboardView: View {
     let editScript: String
 
     @State private var selectedTab: DashboardTab = .overview
+    @State private var showDoctor = false
+    @State private var selectedSessionIds: Set<String> = []
+    @State private var batchResuming = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,6 +100,9 @@ struct DashboardView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
+        .popover(isPresented: $showDoctor) {
+            DoctorView()
+        }
         .frame(width: 340, height: 420)
     }
 
@@ -140,99 +146,232 @@ struct DashboardView: View {
 
     @ViewBuilder
     private var sessionsContent: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            let activeCount = store.sessions.filter(\.isActive).count
-            Text("SESSIONS (\(activeCount) active)")
-                .font(.caption.smallCaps())
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+        VStack(alignment: .leading, spacing: 0) {
+            // Toolbar
+            sessionsToolbar
+            Divider().padding(.horizontal, 12)
 
             if store.sessions.isEmpty {
                 Text("No sessions")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
-                    .padding(.top, 4)
+                    .padding(.top, 12)
             } else {
-                ForEach(store.sessions.prefix(20)) { session in
-                    SessionRowPopover(
+                ForEach(store.sessions.prefix(30)) { session in
+                    SessionRowSelectable(
                         session: session,
+                        isSelected: selectedSessionIds.contains(session.sessionId),
                         jumpScript: jumpScript,
-                        editScript: editScript
+                        editScript: editScript,
+                        onToggle: {
+                            if selectedSessionIds.contains(session.sessionId) {
+                                selectedSessionIds.remove(session.sessionId)
+                            } else {
+                                selectedSessionIds.insert(session.sessionId)
+                            }
+                        }
                     )
                 }
-                if store.sessions.count > 20 {
-                    Text("... and \(store.sessions.count - 20) more")
+                if store.sessions.count > 30 {
+                    Text("... and \(store.sessions.count - 30) more")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 16)
                         .padding(.top, 2)
                 }
             }
+
+            // Batch action bar
+            if !selectedSessionIds.isEmpty {
+                Divider().padding(.horizontal, 12)
+                batchActionBar
+            }
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private var sessionsToolbar: some View {
+        let activeCount = store.sessions.filter(\.isActive).count
+        let inactiveCount = store.sessions.count - activeCount
+        let inactiveSessions = store.sessions.filter { !$0.isActive }
+
+        HStack(spacing: 8) {
+            // Header
+            Text("\(activeCount) active / \(inactiveCount) closed")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+
+            Spacer()
+
+            // Quick select: last closed sessions
+            if inactiveCount > 0 {
+                Button(action: {
+                    selectedSessionIds = Set(inactiveSessions.map(\.sessionId))
+                }) {
+                    Text("Select Closed")
+                        .font(.caption2)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.blue)
+            }
+
+            // Deselect all
+            if !selectedSessionIds.isEmpty {
+                Button(action: { selectedSessionIds.removeAll() }) {
+                    Text("Clear")
+                        .font(.caption2)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+
+            // Doctor button — prominent
+            Button(action: { showDoctor = true }) {
+                HStack(spacing: 3) {
+                    Image(systemName: "stethoscope")
+                    Text("Doctor")
+                }
+                .font(.caption2)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.blue)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private var batchActionBar: some View {
+        let count = selectedSessionIds.count
+
+        HStack(spacing: 10) {
+            Text("\(count) selected")
+                .font(.caption.bold())
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            if batchResuming {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Resuming...")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                Button(action: batchResume) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.circle.fill")
+                        Text("Resume \(count)")
+                    }
+                    .font(.caption.bold())
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(.green)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.green.opacity(0.06))
+    }
+
+    private func batchResume() {
+        guard FileManager.default.isExecutableFile(atPath: jumpScript) else { return }
+        batchResuming = true
+        let ids = Array(selectedSessionIds)
+
+        Task.detached {
+            for (i, sid) in ids.enumerated() {
+                let task = Process()
+                task.executableURL = URL(fileURLWithPath: "/bin/bash")
+                task.arguments = [jumpScript, sid]
+                try? task.run()
+                task.waitUntilExit()
+                // Stagger to avoid cmux race conditions
+                if i < ids.count - 1 {
+                    try? await Task.sleep(for: .seconds(1.5))
+                }
+            }
+            await MainActor.run {
+                batchResuming = false
+                selectedSessionIds.removeAll()
+            }
+        }
     }
 }
 
-// MARK: - SessionRowPopover
+// MARK: - SessionRowSelectable
 
-struct SessionRowPopover: View {
+struct SessionRowSelectable: View {
     let session: SessionInfo
+    let isSelected: Bool
     let jumpScript: String
     let editScript: String
+    let onToggle: () -> Void
+
     @State private var isExpanded = false
     @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Main row — clickable to expand
-            Button(action: {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                    isExpanded.toggle()
-                }
-            }) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(session.isActive ? Color.green : Color.gray.opacity(0.3))
-                        .frame(width: 6, height: 6)
-
-                    Text(session.project.isEmpty ? String(session.sessionId.prefix(12)) : session.project)
+            HStack(spacing: 0) {
+                // Checkbox
+                Button(action: onToggle) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.caption)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer()
-
-                    Text(formatChannel(session.channel))
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
-
-                    Text(formatCost(session.cost))
-                        .font(.system(.caption, design: .monospaced))
-                        .monospacedDigit()
-
-                    Text(formatRelativeTime(session.lastTimestamp))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 45, alignment: .trailing)
-
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2)
-                        .foregroundStyle(.quaternary)
-                        .frame(width: 12)
+                        .foregroundStyle(isSelected ? Color.green : Color.gray.opacity(0.3))
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-                .background(
-                    session.isActive
-                        ? Color.green.opacity(0.06)
-                        : Color.clear
-                )
-                .cornerRadius(6)
+                .buttonStyle(.plain)
+                .frame(width: 24)
+                .padding(.leading, 8)
+
+                // Main row — clickable to expand
+                Button(action: {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        isExpanded.toggle()
+                    }
+                }) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(session.isActive ? Color.green : Color.gray.opacity(0.3))
+                            .frame(width: 6, height: 6)
+
+                        Text(session.project.isEmpty ? String(session.sessionId.prefix(12)) : session.project)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer()
+
+                        Text(formatCost(session.cost))
+                            .font(.system(.caption, design: .monospaced))
+                            .monospacedDigit()
+
+                        Text(formatRelativeTime(session.lastTimestamp))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 45, alignment: .trailing)
+
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(.quaternary)
+                            .frame(width: 12)
+                    }
+                    .padding(.trailing, 12)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isSelected
+                          ? Color.green.opacity(0.08)
+                          : session.isActive ? Color.green.opacity(0.04) : Color.clear)
+            )
+            .padding(.horizontal, 4)
 
             // Expanded detail
             if isExpanded {
@@ -293,7 +432,8 @@ struct SessionRowPopover: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.blue)
                 }
-                .padding(.horizontal, 28)
+                .padding(.leading, 36)
+                .padding(.trailing, 12)
                 .padding(.bottom, 6)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
